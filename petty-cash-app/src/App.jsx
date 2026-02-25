@@ -186,24 +186,33 @@ export default function App() {
   }, [loadFromSheets]);
 
   // ==================== 儲存至 Google Sheets ====================
-  const saveToSheets = useCallback(async (r, l, c) => {
+  const saveToSheets = useCallback(async (r, l, c, rollback) => {
     setIsSaving(true);
     isSavingRef.current = true;
     setSyncStatus("儲存至 Google Sheets...");
     try {
-      const payload = encodeURIComponent(JSON.stringify({ action: "save_all", records: r, lala: l, categories: c }));
-      const res = await fetch(`${API_URL}?data=${payload}`);
+      const payload = JSON.stringify({ action: "save_all", records: r, lala: l, categories: c });
+      const res = await fetch(API_URL, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: payload,
+      });
       const result = await res.json();
       if (result.success) {
         setSyncStatus("已儲存至 Google Sheets");
+        setIsPolling(true);
         const now = new Date();
         const timeStr = `${now.getHours().toString().padStart(2, "0")}:${now.getMinutes().toString().padStart(2, "0")}:${now.getSeconds().toString().padStart(2, "0")}`;
         setLastUpdated(timeStr);
       } else {
         setSyncStatus("儲存失敗：" + (result.error || "未知錯誤"));
+        setIsPolling(false);
+        if (rollback) rollback();
       }
     } catch (e) {
       setSyncStatus("儲存失敗，請重試");
+      setIsPolling(false);
+      if (rollback) rollback();
     }
     setIsSaving(false);
     isSavingRef.current = false;
@@ -246,9 +255,10 @@ export default function App() {
     if (viewMode) return;
     const company = determineCompany(form.category);
     const newRec = { id: editingId || Date.now(), date: form.date, category: form.category, requester: form.requester, description: form.description, invoice: form.invoice, income: Number(form.income) || 0, expense: Number(form.expense) || 0, company };
+    const prevRecords = [...records];
     const updated = editingId ? records.map(r => r.id === editingId ? newRec : r) : [...records, newRec];
     setRecords(updated);
-    saveToSheets(updated, lalaRecords, categories);
+    saveToSheets(updated, lalaRecords, categories, () => setRecords(prevRecords));
     setForm({ date: "", category: "總務", requester: "Brenda", description: "", invoice: "", income: "", expense: "" });
     setShowAddForm(false);
     setEditingId(null);
@@ -264,17 +274,19 @@ export default function App() {
   const handleDelete = (id) => {
     if (viewMode) return;
     if (!window.confirm("確定刪除？")) return;
+    const prevRecords = [...records];
     const updated = records.filter(r => r.id !== id);
     setRecords(updated);
-    saveToSheets(updated, lalaRecords, categories);
+    saveToSheets(updated, lalaRecords, categories, () => setRecords(prevRecords));
   };
 
   const handleAddCategory = () => {
     if (viewMode) return;
     if (newCat && !categories.includes(newCat)) {
+      const prevCategories = [...categories];
       const updated = [...categories, newCat];
       setCategories(updated);
-      saveToSheets(records, lalaRecords, updated);
+      saveToSheets(records, lalaRecords, updated, () => setCategories(prevCategories));
       setNewCat("");
       setShowAddCat(false);
     }
@@ -283,9 +295,10 @@ export default function App() {
   const handleAddLala = () => {
     if (viewMode) return;
     const newRec = { id: Date.now(), date: lalaForm.date, description: lalaForm.description, payType: lalaForm.payType, amount: Number(lalaForm.amount) || 0, invoice: lalaForm.invoice };
+    const prevLala = [...lalaRecords];
     const updated = [...lalaRecords, newRec];
     setLalaRecords(updated);
-    saveToSheets(records, updated, categories);
+    saveToSheets(records, updated, categories, () => setLalaRecords(prevLala));
     setLalaForm({ date: "", description: "", payType: "現金", amount: "", invoice: "" });
     setShowLalaForm(false);
   };
@@ -293,9 +306,10 @@ export default function App() {
   const handleDeleteLala = (id) => {
     if (viewMode) return;
     if (!window.confirm("確定刪除？")) return;
+    const prevLala = [...lalaRecords];
     const updated = lalaRecords.filter(r => r.id !== id);
     setLalaRecords(updated);
-    saveToSheets(records, updated, categories);
+    saveToSheets(records, updated, categories, () => setLalaRecords(prevLala));
   };
 
   const exportCSV = () => {
